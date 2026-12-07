@@ -101,9 +101,29 @@ Services:
 - Debezium Connect REST: `http://localhost:8083`
 - ClickHouse HTTP: `http://localhost:8123`
 
-Debezium connector template: `data-engineering/kafka/connect-connector.json`. Before registration, configure a dedicated PostgreSQL CDC user, grant the required replication privileges, configure `wal_level=logical`, and replace the `REPLACE_WITH_CDC_USERNAME` and `REPLACE_WITH_CDC_PASSWORD` placeholders with the dedicated CDC account credentials, and confirm the database name. Do not run a replication connector using the database superuser in production. Register only after reviewing schema/table publication filters.
+Then register change-data-capture (safe to re-run):
 
-The included CDC consumer expects Debezium topics with prefix `bmp` and writes JSON envelopes to `bmp_raw.cdc_events`. Validate topic creation, consumer logs and ClickHouse inserts before relying on this pipeline. Connector registration is intentionally manual because credentials and replication grants are environment-specific.
+```powershell
+.\scripts\register-cdc.ps1
+```
+
+The script creates a dedicated `bmp_cdc` PostgreSQL login with replication plus read-only
+access (password stored as `CDC_PASSWORD` in `.env`). It also creates the `bmp_publication`
+publication for the `booking, fleet, operations, finance, maintenance, network` schemas, and
+registers the Debezium connector from `data-engineering/kafka/connect-connector.json`.
+Debezium snapshots existing rows, then streams every change to Kafka topics `bmp.<schema>.<table>`.
+The `cdc-consumer` service writes them to ClickHouse `bmp_raw.cdc_events`.
+
+Check the pipeline:
+
+```powershell
+Invoke-RestMethod http://localhost:8083/connectors/bmp-postgres-source/status
+# Events per table and operation (r = snapshot, c/u/d = insert/update/delete):
+Invoke-RestMethod http://localhost:8123/ -Method Post -Body "SELECT topic, operation, count() FROM bmp_raw.cdc_events GROUP BY 1, 2 ORDER BY 1 FORMAT PrettyCompact"
+```
+
+Debezium only snapshots tables that were configured at its first run. After adding schemas,
+re-snapshot with `PUT /connectors/bmp-postgres-source/stop`, `DELETE .../offsets`, then `PUT .../resume`.
 
 ## 4. Start Airflow orchestration
 

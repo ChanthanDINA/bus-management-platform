@@ -22,7 +22,8 @@ if (-not (Test-Path .env)) {
     -replace 'CHANGE_TO_A_LONG_RANDOM_PASSWORD', (New-Secret 32) `
     -replace 'CHANGE_TO_A_RANDOM_SECRET_AT_LEAST_32_CHARACTERS', (New-Secret 48) `
     -replace 'CHANGE_TO_ANOTHER_STRONG_PASSWORD', (New-Secret 24) `
-    -replace 'CHANGE_TO_A_STRONG_ADMIN_PASSWORD_12_PLUS', (New-Secret 16)
+    -replace 'CHANGE_TO_A_STRONG_ADMIN_PASSWORD_12_PLUS', (New-Secret 16) `
+    -replace 'CHANGE_TO_A_CDC_PASSWORD', (New-Secret 32)
   [System.IO.File]::WriteAllText((Join-Path $PWD '.env'), $content)
   Write-Host 'Created .env with randomly generated secrets (git-ignored).' -ForegroundColor Green
 }

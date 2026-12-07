@@ -5,6 +5,7 @@ import clickhouse_connect
 
 consumer = KafkaConsumer(bootstrap_servers=os.getenv('KAFKA_BOOTSTRAP_SERVERS','kafka:9092'),
     auto_offset_reset='earliest', enable_auto_commit=False, group_id='bmp-clickhouse-sink',
+    metadata_max_age_ms=10000,  # re-check the bmp.* pattern every 10s so new CDC topics are picked up quickly
     value_deserializer=lambda b: json.loads(b.decode()) if b else None)
 consumer.subscribe(pattern=r'bmp\..*')
 ch=clickhouse_connect.get_client(host=os.getenv('CLICKHOUSE_HOST','clickhouse'),port=8123,
@@ -17,9 +18,13 @@ ch.command("""CREATE TABLE IF NOT EXISTS bmp_raw.cdc_events (
 ) ENGINE=MergeTree ORDER BY (topic,kafka_partition,kafka_offset)""")
 for msg in consumer:
     if msg.value is None: consumer.commit(); continue
-    value=msg.value; source=value.get('source',{})
+    value=msg.value
+    # Unwrap the JsonConverter envelope if the worker still emits schemas.
+    if isinstance(value,dict) and 'payload' in value and 'schema' in value: value=value['payload']
+    if value is None: consumer.commit(); continue
+    source=value.get('source') or {}
     ch.insert('bmp_raw.cdc_events', [[str(uuid.uuid4()),msg.topic,msg.partition,msg.offset,
       msg.key.decode() if msg.key else '',json.dumps(value,separators=(',',':')),value.get('op','?'),
-      source.get('ts_ms'),msg.timestamp/1000 if msg.timestamp else datetime.now(timezone.utc),datetime.now(timezone.utc)]],
+      source.get('ts_ms'),datetime.fromtimestamp(msg.timestamp/1000,timezone.utc) if msg.timestamp else datetime.now(timezone.utc),datetime.now(timezone.utc)]],
       column_names=['event_id','topic','kafka_partition','kafka_offset','message_key','payload','operation','source_ts_ms','kafka_timestamp','ingested_at'])
     consumer.commit()
