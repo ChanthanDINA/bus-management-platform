@@ -489,11 +489,16 @@ SELECT m.id, m.component, m.metric, m.value, m.status FROM (
   UNION ALL
   SELECT 'db-version', 'PostgreSQL', 'Server version', split_part(version(), ',', 1), 'HEALTHY'
   UNION ALL
-  SELECT 'cdc-slot', 'Change data capture', 'Replication slot',
-         COALESCE((SELECT CASE WHEN active THEN 'active' ELSE 'inactive' END || ', lag ' ||
-                          pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn))
-                   FROM pg_replication_slots WHERE slot_name = 'bmp_debezium_slot'), 'not configured'),
-         COALESCE((SELECT CASE WHEN active THEN 'HEALTHY' ELSE 'WARNING' END FROM pg_replication_slots WHERE slot_name = 'bmp_debezium_slot'), 'WARNING')
+  SELECT 'etl-last', 'Analytics ETL', 'Last successful load to ClickHouse',
+         COALESCE((SELECT to_char(now() - max(finished_at), 'HH24"h "MI"m ago"') FROM integration.etl_runs
+                   WHERE status = 'SUCCESS' AND load_mode IN ('incremental', 'full')), 'never'),
+         CASE WHEN (SELECT max(finished_at) FROM integration.etl_runs WHERE status = 'SUCCESS'
+                    AND load_mode IN ('incremental', 'full')) > now() - interval '45 minutes' THEN 'HEALTHY' ELSE 'WARNING' END
+  UNION ALL
+  SELECT 'etl-failed', 'Analytics ETL', 'Failed table loads (24h)',
+         (SELECT count(*) FROM integration.etl_runs WHERE status = 'FAILED' AND started_at > now() - interval '24 hours')::text,
+         CASE WHEN (SELECT count(*) FROM integration.etl_runs WHERE status = 'FAILED' AND started_at > now() - interval '1 hour') > 0
+              THEN 'WARNING' ELSE 'HEALTHY' END
   UNION ALL
   SELECT 'outbox', 'Integration', 'Pending outbox events',
          (SELECT count(*) FROM integration.outbox_events WHERE published_at IS NULL)::text,

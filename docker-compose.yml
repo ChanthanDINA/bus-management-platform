@@ -8,6 +8,9 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-bus_management_db}
       POSTGRES_USER: ${POSTGRES_USER:-bmp_admin}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      # Used by init/etl_roles.sh to create the ETL and Airflow accounts on first start.
+      ETL_DB_PASSWORD: ${ETL_DB_PASSWORD:?Set ETL_DB_PASSWORD in .env}
+      AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD:?Set AIRFLOW_DB_PASSWORD in .env}
       TZ: UTC
       PGTZ: UTC
     ports: ["${POSTGRES_PORT:-5432}:5432"]
@@ -15,10 +18,10 @@ services:
       - bmp_postgres_data:/var/lib/postgresql/data
       - ./database/sql/001_initial_schema.sql:/docker-entrypoint-initdb.d/001_initial_schema.sql:ro
       - ./database/sql/002_seed_data.sql:/docker-entrypoint-initdb.d/002_seed_data.sql:ro
-      - ./data-warehouse/postgresql/001_warehouse.sql:/docker-entrypoint-initdb.d/003_warehouse.sql:ro
       - ./database/sql/003_module_extensions.sql:/docker-entrypoint-initdb.d/004_module_extensions.sql:ro
       - ./database/sql/004_passenger_portal.sql:/docker-entrypoint-initdb.d/005_passenger_portal.sql:ro
-    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=10", "-c", "max_wal_senders=10"]
+      - ./database/sql/005_analytics_etl.sql:/docker-entrypoint-initdb.d/006_analytics_etl.sql:ro
+      - ./database/init/etl_roles.sh:/docker-entrypoint-initdb.d/007_etl_roles.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 10s
@@ -86,98 +89,71 @@ services:
     depends_on: {postgres: {condition: service_healthy}}
     networks: [bmp-net]
 
-  kafka:
-    image: apache/kafka:3.9.1
-    container_name: bmp-kafka
-    profiles: ["data"]
-    environment:
-      KAFKA_NODE_ID: 1
-      KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
-      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
-      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
-      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
-      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
-      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
-      KAFKA_NUM_PARTITIONS: 3
-      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
-    ports: ["9092:9092"]
-    volumes: ["bmp_kafka_data:/var/lib/kafka/data"]
-    networks: [bmp-net]
-
-  connect:
-    image: quay.io/debezium/connect:3.2.4.Final
-    container_name: bmp-debezium-connect
-    profiles: ["data"]
-    environment:
-      BOOTSTRAP_SERVERS: kafka:9092
-      GROUP_ID: bmp-connect-cluster
-      CONFIG_STORAGE_TOPIC: bmp_connect_configs
-      OFFSET_STORAGE_TOPIC: bmp_connect_offsets
-      STATUS_STORAGE_TOPIC: bmp_connect_status
-      CONFIG_STORAGE_REPLICATION_FACTOR: 1
-      OFFSET_STORAGE_REPLICATION_FACTOR: 1
-      STATUS_STORAGE_REPLICATION_FACTOR: 1
-      KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
-      VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
-      CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE: "false"  # image only maps CONNECT_* vars for these
-      CONNECT_KEY_CONVERTER_SCHEMAS_ENABLE: "false"
-      ENABLE_DEBEZIUM_SCRIPTING: "false"
-    ports: ["8083:8083"]
-    depends_on: [kafka, postgres]
-    networks: [bmp-net]
-
+  # Analytics store. Loaded only by Airflow from PostgreSQL; no application writes here.
   clickhouse:
     image: clickhouse/clickhouse-server:24.12
     container_name: bmp-clickhouse
-    profiles: ["data"]
+    profiles: ["analytics"]
+    restart: unless-stopped
     environment:
-      CLICKHOUSE_DB: bmp_raw
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
     ports: ["8123:8123", "9000:9000"]
-    volumes: ["bmp_clickhouse_data:/var/lib/clickhouse", "./data-warehouse/clickhouse/001_raw_cdc.sql:/docker-entrypoint-initdb.d/001_raw_cdc.sql:ro"]
+    volumes: ["bmp_clickhouse_data:/var/lib/clickhouse"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8123/ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
     networks: [bmp-net]
 
-  cdc-consumer:
-    build: {context: ./data-engineering/consumer}
-    container_name: bmp-cdc-consumer
-    profiles: ["data"]
-    environment:
-      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      CLICKHOUSE_HOST: clickhouse
-      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
-      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
-    depends_on: [kafka, connect, clickhouse]
-    restart: unless-stopped
-    networks: [bmp-net]
-
+  # ETL orchestrator: PostgreSQL (OLTP) -> ClickHouse (analytics). UI at http://localhost:8080
   airflow:
     build: {context: ./data-engineering/airflow, dockerfile: Dockerfile}
     container_name: bmp-airflow
-    profiles: ["orchestration"]
-    command: standalone
+    profiles: ["analytics"]
+    restart: unless-stopped
+    command:
+      - bash
+      - -c
+      - |
+        airflow db migrate &&
+        (airflow users create --username admin --password "$$AIRFLOW_ADMIN_PASSWORD" --role Admin            --firstname BMP --lastname Admin --email admin@bmp.local >/dev/null 2>&1 || true) &&
+        exec airflow standalone
     environment:
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?Set AIRFLOW_ADMIN_PASSWORD in .env}
+      # Metadata in PostgreSQL (separate "airflow" database) so runs survive restarts and tasks run in parallel.
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD}@postgres:5432/airflow
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__PARALLELISM: 8
       AIRFLOW__CORE__LOAD_EXAMPLES: "false"
-      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
-      AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "true"
-      WAREHOUSE_SOURCE_DSN: postgresql://${POSTGRES_USER:-bmp_admin}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-bus_management_db}
-      WAREHOUSE_DSN: postgresql://${POSTGRES_USER:-bmp_admin}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-bus_management_db}
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+      AIRFLOW__CORE__DEFAULT_TIMEZONE: Asia/Phnom_Penh
+      AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "false"
+      AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY:?Set AIRFLOW_SECRET_KEY in .env}
+      AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?Set AIRFLOW_FERNET_KEY in .env}
+      AIRFLOW__WEBSERVER__DEFAULT_UI_TIMEZONE: Asia/Phnom_Penh
+      # Connections used by the DAGs (read-only PostgreSQL role; ClickHouse HTTP).
+      AIRFLOW_CONN_BMP_OLTP: postgresql://bmp_etl:${ETL_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-bus_management_db}
+      AIRFLOW_CONN_BMP_CLICKHOUSE: http://${CLICKHOUSE_USER:-default}:${CLICKHOUSE_PASSWORD:-}@clickhouse:8123
     ports: ["8080:8080"]
     volumes:
       - ./data-engineering/airflow/dags:/opt/airflow/dags
-      - ./data-engineering/airflow/jobs:/opt/airflow/jobs
-      - ./data-engineering/airflow/requirements.txt:/requirements.txt:ro
-    depends_on: {postgres: {condition: service_healthy}}
+      - ./data-engineering/airflow/include:/opt/airflow/include
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 20s
+      timeout: 10s
+      start_period: 90s
+      retries: 6
+    depends_on:
+      postgres: {condition: service_healthy}
+      clickhouse: {condition: service_healthy}
     networks: [bmp-net]
 
 volumes:
   bmp_postgres_data:
-  bmp_kafka_data:
   bmp_clickhouse_data:
 networks:
   bmp-net:

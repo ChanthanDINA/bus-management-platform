@@ -634,7 +634,7 @@ export const MODULES: ModuleSpec[] = [
       },
       {
         id: 'monitoring', label: 'System monitoring', dataset: 'admin.monitoring', titleKey: 'metric', subtitleKey: 'component',
-        description: 'Database, change-data-capture, integration and tracking health',
+        description: 'Database, analytics ETL, integration and tracking health',
         columns: [
           { key: 'component', header: 'Component', type: 'strong' }, { key: 'metric', header: 'Metric' },
           { key: 'value', header: 'Value', type: 'code' }, { key: 'status', header: 'Status', type: 'status' },

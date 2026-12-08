@@ -9,8 +9,8 @@ A local-development reference implementation for a Cambodian intercity bus opera
 | 1. Database foundation | PostgreSQL 17, PostGIS, 10 schemas, constraints, seed data, Alembic baseline | Implemented as initial DB foundation; validate against a fresh DB |
 | 2. Backend | FastAPI, SQLAlchemy, JWT/Argon2, fleet/network/trip/booking endpoints | Foundation implemented; runtime/integration tests still required |
 | 3. Frontend | React + TypeScript operations console, login, live list views | Starter UI integrated; create/edit forms and passenger/driver portals remain |
-| 4. Data engineering | Kafka KRaft, Debezium Connect, CDC consumer, Airflow DAG | Local stack/config starter; connector registration and end-to-end CDC validation required |
-| 5. Warehouse | PostgreSQL dimensional starter schema, ClickHouse raw CDC store | Starter models/tables and daily trip load script included |
+| 4. Data engineering | Airflow ETL from PostgreSQL to ClickHouse (15-min incremental, nightly full reload, reconciliation) | Implemented and verified against the local stack |
+| 5. Warehouse | ClickHouse analytics warehouse: 23 current-state tables, marts, daily route summary | Implemented; loaded only by Airflow |
 | 6. Analytics | KPI SQL and Power BI report design | KPI starter queries and report specification; PBIX not included |
 | 7. Data science | Route demand forecasting baseline | Reproducible starter model with synthetic sample data; replace with real history |
 
@@ -19,32 +19,30 @@ A local-development reference implementation for a Cambodian intercity bus opera
 ```text
 Passenger / Operator / Admin browser
               │
-       React + TypeScript
+   React + TypeScript (console, booking site)
               │ HTTP / JWT
           FastAPI API
               │
-    PostgreSQL 17 + PostGIS
-      │              │
-      │ logical CDC  │ batch ELT
-      ▼              ▼
- Kafka → Debezium   Airflow
-      │              │
-      ▼              ▼
- ClickHouse raw   PostgreSQL DW
-      │              │
-      └──────┬───────┘
-             ▼
-       Power BI / BI
-             │
-       Python ML models
+    PostgreSQL 17 + PostGIS          OLTP: system of record, ALL raw data
+              │
+              │  Airflow ETL (bmp_etl read-only role)
+              │    every 15 min  incremental, updated_at watermarks
+              │    02:00 daily   full reload (applies deletes) + strict reconciliation
+              ▼
+         ClickHouse                   analytics only: current-state tables, marts
+              │
+       BI / Python ML models
 ```
+
+Applications write only to PostgreSQL. ClickHouse is a derived copy that can be rebuilt from
+PostgreSQL at any time (`.\scripts\start-analytics.ps1 -FullReload`).
 
 ## Prerequisites
 
 - Windows 11, Docker Desktop with Compose v2
 - 64-bit CPU; 16 GB RAM minimum for core app, 32 GB+ recommended for all data services
 - Python 3.11+ for scripts/tests; Node 20+ only for local frontend development
-- Ports available: 5432, 8000, 8088, 9092, 8083, 8123, 9000, 8080 (optional profiles)
+- Ports available: 5432, 8000, 8088; 8123, 9000, 8080 for the analytics profile; 5050 for pgAdmin
 
 ## 1. Start the core application (one command)
 
@@ -153,77 +151,72 @@ Passengers only ever see their own bookings. Staff data (`/modules`, `/trips`, `
 `/bookings`) now requires a staff role, and passenger accounts are signed out of the console.
 Schema: `database/sql/004_passenger_portal.sql` (traveller name and phone per seat).
 
-## 3. Start the Data Engineering stack
+## 3. Analytics pipeline (PostgreSQL → Airflow → ClickHouse)
 
 ```powershell
-docker compose --profile data up -d --build
+.\scripts\start-analytics.ps1            # ClickHouse + Airflow; first load runs automatically
+.\scripts\start-analytics.ps1 -FullReload  # force an immediate full copy of every table
 ```
 
-Services:
-- Kafka broker: `localhost:9092`
-- Debezium Connect REST: `http://localhost:8083`
-- ClickHouse HTTP: `http://localhost:8123`
+| Service | URL | Sign in |
+|---|---|---|
+| Airflow | http://localhost:8080 | `admin` / `AIRFLOW_ADMIN_PASSWORD` in `.env` |
+| ClickHouse | http://localhost:8123/play | `default` / `CLICKHOUSE_PASSWORD` in `.env` |
 
-Then register change-data-capture (safe to re-run):
+**How it works**
 
-```powershell
-.\scripts\register-cdc.ps1
-```
+| DAG | Schedule (Cambodia time) | What it does |
+|---|---|---|
+| `bmp_clickhouse_incremental` | every 15 minutes | Copies rows changed since the last load, rebuilds marts, reconciles counts |
+| `bmp_clickhouse_full_reload` | 02:00 daily | Reloads every table into a staging table and swaps it in atomically (removes rows deleted in PostgreSQL); strict reconciliation |
 
-The script creates a dedicated `bmp_cdc` PostgreSQL login with replication plus read-only
-access (password stored as `CDC_PASSWORD` in `.env`). It also creates the `bmp_publication`
-publication for the `booking, fleet, operations, finance, maintenance, network` schemas, and
-registers the Debezium connector from `data-engineering/kafka/connect-connector.json`.
-Debezium snapshots existing rows, then streams every change to Kafka topics `bmp.<schema>.<table>`.
-The `cdc-consumer` service writes them to ClickHouse `bmp_raw.cdc_events`.
+Each run: `ensure_schema` → `load_table` (one parallel task per table) → `build_marts` → `reconcile`.
 
-Check the pipeline:
+- **Load modes** (set per table in `data-engineering/airflow/include/bmp_etl/spec.py`): *incremental*
+  on `updated_at`, *append* on `id` for immutable GPS points, *full* for small reference tables.
+  Incremental extracts read rows changed after `min(watermark, previous extract start − 15 min)`,
+  so rows from transactions that commit late are not missed; ClickHouse `ReplacingMergeTree`
+  removes duplicates.
+- **Schema changes**: edit `spec.py`. The next run adds new columns and changes column types in
+  ClickHouse automatically.
+- **Run log**: every table load, mart build and check is recorded in PostgreSQL
+  `integration.etl_runs`; the console shows the latest status under Administration → System monitoring.
+- **Accounts**: the ETL reads PostgreSQL as `bmp_etl` (read-only); Airflow keeps its metadata in a
+  separate `airflow` database. Both are created by `database/init/etl_roles.sh`.
+- **Privacy**: passenger and traveller names, phone numbers and emails, and driver names, stay in
+  PostgreSQL and are never copied to ClickHouse.
 
-```powershell
-Invoke-RestMethod http://localhost:8083/connectors/bmp-postgres-source/status
-# Events per table and operation (r = snapshot, c/u/d = insert/update/delete):
-Invoke-RestMethod http://localhost:8123/ -Method Post -Body "SELECT topic, operation, count() FROM bmp_raw.cdc_events GROUP BY 1, 2 ORDER BY 1 FORMAT PrettyCompact"
-```
+### Querying ClickHouse
 
-Debezium only snapshots tables that were configured at its first run. After adding schemas,
-re-snapshot with `PUT /connectors/bmp-postgres-source/stop`, `DELETE .../offsets`, then `PUT .../resume`.
+Open http://localhost:8123/play. (`http://localhost:8123` alone only answers `Ok.`, the health check.)
+Play has no table tree; list objects with `SHOW TABLES FROM bmp_analytics`, or connect DBeaver/DataGrip
+to `localhost:8123`.
 
-## 4. Start Airflow orchestration
+| Object | Contents |
+|---|---|
+| `bmp_analytics.<table>` | Current state of 23 operational tables. **Query with `FINAL`**, e.g. `SELECT * FROM bmp_analytics.trips FINAL` |
+| `v_trip_facts` | One row per trip: route, bus, delay, seats sold, revenue, refunds, fuel |
+| `v_route_performance_30d` | Load factor, on-time %, revenue, fuel and contribution per route |
+| `v_revenue_daily`, `v_booking_funnel_daily` | Payments and refunds by day and method; booking conversion by channel |
+| `v_fleet_fuel`, `v_maintenance_cost_by_bus` | Fuel efficiency and maintenance cost per bus |
+| `trip_daily` | Daily route summary, rebuilt after every load |
+| `v_load_freshness` | Last load time per table |
 
-```powershell
-docker compose --profile orchestration up -d airflow
-```
+The full DDL is in `data-warehouse/clickhouse/warehouse_schema.sql` (generated reference copy).
 
-Open http://localhost:8080. Airflow standalone generates local development credentials in its container logs; retrieve them with:
+## 4. Analytics and BI
 
-```powershell
-docker compose logs airflow
-```
+Point BI tools (Power BI, Superset, Metabase) at ClickHouse `bmp_analytics`, starting with the `v_*`
+views and `trip_daily`. Operational KPI queries that must be real-time can still run against
+PostgreSQL (`analytics/queries/operational_kpis.sql`).
 
-The `bmp_daily_warehouse_refresh` DAG is a starter; the included Airflow image installs the psycopg driver. The sample source and destination DSNs currently point to the operational database; for a real deployment create a separate warehouse database and dedicated least-privilege users.
-
-## 5. Warehouse initialization and refresh
-
-The dimensional starter SQL is `data-warehouse/postgresql/001_warehouse.sql`. On a brand-new PostgreSQL volume it is mounted as an initialization script. For an existing volume, apply manually:
-
-```powershell
-Get-Content .\data-warehouse\postgresql_warehouse.sql | docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U bmp_admin -d bus_management_db
-```
-
-Run the sample trip fact load from Airflow or locally after installing `psycopg[binary]`. The current ETL is intentionally a starter upsert for trip facts, not a complete SCD2 or booking/revenue pipeline.
-
-## 6. Analytics
-
-Use Power BI Desktop to connect to PostgreSQL and select schema `dw`. Start with `dw.vw_route_daily_performance` and `dw.vw_fleet_utilization`. KPI query examples and dashboard page requirements are in `analytics/`. The repository does not include a generated Power BI `.pbix` file. Metrics such as paid revenue, load factor and on-time performance need payment, passenger manifest and actual-arrival events to be implemented first.
-
-## 7. Data Science baseline
+## 5. Data Science baseline
 
 ```powershell
 py -m venv .venv-ds
 .\.venv-ds\Scripts\Activate.ps1
-py -m pip install -r .\data-science
-equirements.txt
-py .\data-science\demand_forecast	rain_baseline.py
+py -m pip install -r .\data-science\requirements.txt
+py .\data-science\demand_forecast\train_baseline.py
 ```
 
 The sample data is synthetic. Do not interpret its score as a business forecast. Replace it with at least several months of quality-controlled route-level daily passenger history, evaluate by time-based backtesting, and monitor drift before any operational use.
@@ -244,7 +237,7 @@ Start-Process http://localhost:8088
 Python syntax check:
 
 ```powershell
-py -m compileall .ackendpp .ackend\scripts
+py -m compileall .\backend\app .\backend\scripts
 ```
 
 ## Repository map
@@ -253,15 +246,15 @@ py -m compileall .ackendpp .ackend\scripts
 backend/                  FastAPI backend
 frontend/                 React + TypeScript UI
 database/                 PostgreSQL schema, seeds, Alembic, SQL tests
-data-engineering/         Kafka, Debezium, CDC consumer, Airflow DAG/jobs
-data-warehouse/           PostgreSQL dimensional model and ClickHouse raw store
+data-engineering/airflow/  Airflow image, ETL DAGs and the bmp_etl package (spec, DDL, loader)
+data-warehouse/           Generated reference copy of the ClickHouse warehouse schema
 analytics/                 KPI SQL and BI design
 data-science/              Demand forecasting baseline
-scripts/                   Database validation scripts
+scripts/                   Start, demo-data and validation scripts
 ```
 
 ## Important scope and production-readiness notes
 
 This is an integrated development baseline, not a production-certified bus booking product. Before real passenger transactions or production deployment, complete and test: passenger account ownership/self-service authorization; payment provider integration, settlement and refunds; booking cancellation, ticket issuance and check-in; seat-map selection and availability APIs; hold-expiry worker; GPS ingestion and driver app; audit event wiring; complete role/permission matrix; DB least privilege; login throttling and token lifecycle; TLS/secrets management; backups/restore drills; observability; load/concurrency tests; disaster recovery; data retention/privacy policy; and security review.
 
-The frontend, Kafka/CDC, Airflow, warehouse, analytics and ML components are intentionally labeled starter implementations where full business workflows or integration testing remain. Validate each profile independently before combining them on a workstation.
+The frontend, analytics pipeline, warehouse, analytics and ML components are intentionally labeled starter implementations where full business workflows or integration testing remain. Validate each profile independently before combining them on a workstation.

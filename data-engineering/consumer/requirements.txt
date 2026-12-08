@@ -1,2 +1,0 @@
-kafka-python==2.0.6
-clickhouse-connect==0.8.18
