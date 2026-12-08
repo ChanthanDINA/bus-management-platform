@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, DBAPIError
 from app.db.session import get_db
-from app.api.deps import get_current_user, require_roles
+from app.api.deps import require_roles, require_staff
 from app.models.booking import Passenger, Booking
 from app.schemas.bookings import BookingCreate, BookingResponse
 
@@ -102,7 +102,7 @@ def create_booking(
 def get_booking(
     booking_id: uuid.UUID,
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    _=Depends(require_staff),
 ):
     row = db.execute(text("""
         SELECT b.id, b.booking_number, b.booking_status, b.trip_id,

@@ -1,14 +1,17 @@
 const API_BASE = import.meta.env.VITE_API_BASE ?? '/api/v1';
-const TOKEN_KEY = 'bmp_token';
+let tokenKey = 'bmp_token';
+
+/** The passenger site keeps its own sign-in, separate from the staff console. */
+export const setSessionKey = (key: string) => { tokenKey = key; };
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 /** Fired whenever the API rejects the session, so the shell can sign out. */
 export const UNAUTHORIZED_EVENT = 'bmp:unauthorized';
 
 export const session = {
-  token: () => localStorage.getItem(TOKEN_KEY),
-  save: (token: string) => localStorage.setItem(TOKEN_KEY, token),
-  clear: () => localStorage.removeItem(TOKEN_KEY),
+  token: () => localStorage.getItem(tokenKey),
+  save: (token: string) => localStorage.setItem(tokenKey, token),
+  clear: () => localStorage.removeItem(tokenKey),
 };
 
 export class ApiError extends Error {

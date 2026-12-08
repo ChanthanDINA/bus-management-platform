@@ -1,12 +1,14 @@
-import { AlertTriangle, ArrowRight, BarChart3, Bus, Eye, EyeOff, Loader2, Lock, ShieldCheck, Truck, User } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Bus, Eye, EyeOff, Loader2, Lock, MapPin, Route, ShieldCheck, User } from 'lucide-react';
 import { useState, type CSSProperties, type FormEvent, type KeyboardEvent } from 'react';
+import { BusScene } from '../components/login/BusScene';
+import { DepartureBoard } from '../components/login/DepartureBoard';
 import { request, session } from '../lib/api';
 import { ICON } from '../lib/ui';
 
 const HIGHLIGHTS = [
-  { icon: Truck, title: 'Fleet & crew', text: 'Vehicle availability, drivers and licence compliance in one view.' },
-  { icon: BarChart3, title: 'Live operations', text: 'Trip schedules, departures and network performance.' },
-  { icon: ShieldCheck, title: 'Role-based access', text: 'Signed sessions with administrator and operator roles.' },
+  { icon: Route, text: 'Routes & schedules' },
+  { icon: MapPin, text: 'Stations nationwide' },
+  { icon: ShieldCheck, text: 'Role-based access' },
 ];
 
 export function Login({ onSuccess }: { onSuccess: () => void }) {
@@ -48,22 +50,25 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
           <div className="brand-text"><b>BMP</b><small>Operations Console</small></div>
         </div>
         <div className="login-pitch">
-          <h2>Intercity operations, under control.</h2>
-          <p>The control centre for Cambodia’s intercity bus network — fleet, routes, trips and bookings.</p>
-          <ul className="highlights">
-            {HIGHLIGHTS.map(({ icon: Icon, title, text }, i) => (
-              <li key={title} className="stagger" style={{ '--i': i + 1 } as CSSProperties}>
-                <span className="icon-tile on-dark"><Icon size={ICON.md} /></span>
-                <div><b>{title}</b><span>{text}</span></div>
+          <span className="eyebrow on-dark">Intercity transport · Cambodia</span>
+          <h2>Every route. Every departure. <span className="accent">On time.</span></h2>
+          <p>The control centre for fleet, routes, trips and bookings across the intercity network.</p>
+          <ul className="highlight-chips">
+            {HIGHLIGHTS.map(({ icon: Icon, text }, i) => (
+              <li key={text} className="stagger" style={{ '--i': i + 2 } as CSSProperties}>
+                <Icon size={ICON.xs} /> {text}
               </li>
             ))}
           </ul>
+          <DepartureBoard />
         </div>
+        <BusScene />
         <small className="login-legal">© {new Date().getFullYear()} Bus Management Platform</small>
       </section>
 
       <section className="login-main">
         <form className="login-form" onSubmit={submit} noValidate>
+          <div className="mobile-only mobile-scene"><BusScene compact /></div>
           <span className="brand-mark mobile-only"><Bus size={ICON.md} /></span>
           <h1>Sign in</h1>
           <p className="muted">Use your operations account to continue.</p>
@@ -74,7 +79,7 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
             </div>
           )}
 
-          <label className="field">
+          <label className="field stagger" style={{ '--i': 1 } as CSSProperties}>
             <span>Username</span>
             <div className="input">
               <User size={ICON.sm} />
@@ -82,7 +87,7 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
             </div>
           </label>
 
-          <label className="field">
+          <label className="field stagger" style={{ '--i': 2 } as CSSProperties}>
             <span>Password</span>
             <div className="input">
               <Lock size={ICON.sm} />
@@ -110,6 +115,12 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
           <button className="btn btn-primary btn-block" disabled={submitting || !username.trim() || !password}>
             {submitting ? <><Loader2 size={ICON.sm} className="spin" /> Signing in…</> : <>Sign in <ArrowRight size={ICON.sm} /></>}
           </button>
+          <div className={`route-progress ${submitting ? 'active' : ''}`} aria-hidden>
+            <span className="stop start" />
+            <span className="track" />
+            <span className="stop end" />
+            <span className="mini-bus"><Bus size={ICON.xs} /></span>
+          </div>
 
           <p className="login-help">
             Need access? Contact your platform administrator.

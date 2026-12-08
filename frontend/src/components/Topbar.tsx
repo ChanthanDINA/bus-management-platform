@@ -6,13 +6,14 @@ import { ICON } from '../lib/ui';
 interface Props {
   section: string;
   title: string;
+  subtitle?: string;
   healthy: boolean | null;
   updatedAt: Date | null;
   refreshing: boolean;
   onRefresh: () => void;
 }
 
-export function Topbar({ section, title, healthy, updatedAt, refreshing, onRefresh }: Props) {
+export function Topbar({ section, title, subtitle, healthy, updatedAt, refreshing, onRefresh }: Props) {
   const [, tick] = useState(0);
   useEffect(() => {
     const id = window.setInterval(() => tick((n) => n + 1), 15_000);
@@ -32,6 +33,7 @@ export function Topbar({ section, title, healthy, updatedAt, refreshing, onRefre
           <span aria-current="page">{title}</span>
         </nav>
         <h1 className="page-title">{title}</h1>
+        {subtitle && <p className="page-subtitle">{subtitle}</p>}
       </div>
       <div className="topbar-actions">
         <span className={`health health-${health.tone}`} role="status">

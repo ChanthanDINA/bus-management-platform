@@ -1,4 +1,4 @@
-import { ArrowRight, CalendarClock, CalendarDays, PieChart, Route, Truck, Users, type LucideIcon } from 'lucide-react';
+import { ArrowRight, CalendarClock, CalendarDays, LayoutGrid, PieChart, Route, Truck, Users, type LucideIcon } from 'lucide-react';
 import { useMemo, type CSSProperties, type ReactNode } from 'react';
 import { DataTable } from '../components/DataTable';
 import { EmptyState } from '../components/EmptyState';
@@ -6,6 +6,7 @@ import { MetricCard } from '../components/MetricCard';
 import { Skeleton } from '../components/Skeleton';
 import { StatusBadge } from '../components/StatusBadge';
 import { ENTITIES } from '../config/entities';
+import { MODULES, type Kpis } from '../config/modules';
 import { fmt, statusTone, type Tone } from '../lib/format';
 import type { CurrentUser, Lookups, OpsData, ViewId } from '../lib/types';
 import { ICON } from '../lib/ui';
@@ -15,6 +16,7 @@ interface Props {
   lookups: Lookups;
   loading: boolean;
   user: CurrentUser | null;
+  kpis: Kpis;
   onNavigate: (view: ViewId) => void;
 }
 
@@ -33,7 +35,7 @@ function countBy<T>(rows: T[], pick: (row: T) => string) {
     .sort((a, b) => b.count - a.count);
 }
 
-export function Overview({ data, lookups, loading, user, onNavigate }: Props) {
+export function Overview({ data, lookups, loading, user, kpis, onNavigate }: Props) {
 
   const stats = useMemo(() => {
     const now = Date.now();
@@ -74,12 +76,32 @@ export function Overview({ data, lookups, loading, user, onNavigate }: Props) {
         <MetricCard index={0} loading={loading} icon={CalendarClock} label="Upcoming departures" value={stats.upcoming.length}
           hint={`${stats.today} departing today`} onClick={() => onNavigate('trips')} />
         <MetricCard index={1} loading={loading} icon={Truck} label="Fleet available" value={stats.available}
-          hint={`of ${data.buses.length} vehicles`} onClick={() => onNavigate('buses')} />
+          hint={`of ${data.buses.length} vehicles`} onClick={() => onNavigate('fleet')} />
         <MetricCard index={2} loading={loading} icon={Users} label="Active drivers" value={stats.activeDrivers}
           hint={stats.expiring ? <span className="text-warning">{stats.expiring} licence(s) expiring within 60 days</span> : 'All licences current'}
           onClick={() => onNavigate('drivers')} />
         <MetricCard index={3} loading={loading} icon={Route} label="Active routes" value={stats.activeRoutes}
           hint={`across ${data.stations.length} stations`} onClick={() => onNavigate('routes')} />
+      </section>
+
+      <section className="card panel stagger" style={{ '--i': 4 } as CSSProperties}>
+        <PanelHead icon={LayoutGrid} title="Operational modules" text="Ten modules covering every part of the operation" />
+        <div className="module-grid">
+          {MODULES.map((m, i) => {
+            const Icon = m.icon;
+            const attention = m.badgeKpi ? Number(kpis[m.badgeKpi] ?? 0) : 0;
+            return (
+              <button key={m.id} type="button" className="module-tile" style={{ '--i': i } as CSSProperties} onClick={() => onNavigate(m.id)}>
+                <span className="module-num">{String(m.number).padStart(2, '0')}</span>
+                <span className="icon-tile"><Icon size={ICON.md} /></span>
+                <b>{m.label}</b>
+                <small>{m.description}</small>
+                {attention > 0 && <span className="module-alert">{attention} need attention</span>}
+                <ArrowRight size={ICON.sm} className="module-go" />
+              </button>
+            );
+          })}
+        </div>
       </section>
 
       <section className="grid-2">

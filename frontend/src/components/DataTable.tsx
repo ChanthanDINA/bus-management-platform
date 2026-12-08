@@ -12,6 +12,8 @@ export interface Column<T> {
   value: (row: T) => string | number;
   align?: 'left' | 'right';
   mono?: boolean;
+  /** Text written to CSV export; defaults to value(). */
+  exportValue?: (row: T) => string | number;
 }
 
 interface Props<T extends { id: string }> {
@@ -32,7 +34,7 @@ type Sort = { key: string; dir: 'asc' | 'desc' } | null;
 
 function toCsv<T>(rows: T[], columns: Column<T>[]): string {
   const cell = (v: string | number) => `"${String(v).replaceAll('"', '""')}"`;
-  return [columns.map((c) => cell(c.header)), ...rows.map((r) => columns.map((c) => cell(c.value(r))))]
+  return [columns.map((c) => cell(c.header)), ...rows.map((r) => columns.map((c) => cell((c.exportValue ?? c.value)(r))))]
     .map((line) => line.join(','))
     .join('\r\n');
 }

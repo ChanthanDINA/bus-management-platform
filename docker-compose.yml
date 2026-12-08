@@ -16,6 +16,8 @@ services:
       - ./database/sql/001_initial_schema.sql:/docker-entrypoint-initdb.d/001_initial_schema.sql:ro
       - ./database/sql/002_seed_data.sql:/docker-entrypoint-initdb.d/002_seed_data.sql:ro
       - ./data-warehouse/postgresql/001_warehouse.sql:/docker-entrypoint-initdb.d/003_warehouse.sql:ro
+      - ./database/sql/003_module_extensions.sql:/docker-entrypoint-initdb.d/004_module_extensions.sql:ro
+      - ./database/sql/004_passenger_portal.sql:/docker-entrypoint-initdb.d/005_passenger_portal.sql:ro
     command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=10", "-c", "max_wal_senders=10"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]

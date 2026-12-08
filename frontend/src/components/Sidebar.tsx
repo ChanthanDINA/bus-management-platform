@@ -1,21 +1,21 @@
 import { Bus, ChevronsLeft, ChevronsRight, LogOut } from 'lucide-react';
 import { NAV } from '../config/navigation';
+import type { Kpis } from '../config/modules';
 import { fmt } from '../lib/format';
-import type { CurrentUser, OpsData, ViewId } from '../lib/types';
+import type { CurrentUser, ViewId } from '../lib/types';
 import { ICON } from '../lib/ui';
 
 interface Props {
   active: ViewId;
   onNavigate: (id: ViewId) => void;
-  counts: OpsData;
-  loading: boolean;
+  kpis: Kpis;
   user: CurrentUser | null;
   collapsed: boolean;
   onToggleCollapse: () => void;
   onSignOut: () => void;
 }
 
-export function Sidebar({ active, onNavigate, counts, loading, user, collapsed, onToggleCollapse, onSignOut }: Props) {
+export function Sidebar({ active, onNavigate, kpis, user, collapsed, onToggleCollapse, onSignOut }: Props) {
   const name = user?.full_name || user?.username || 'Signed in';
   const role = user?.roles[0] ? fmt.label(user.roles[0]) : 'Operator';
 
@@ -33,20 +33,25 @@ export function Sidebar({ active, onNavigate, counts, loading, user, collapsed, 
         {NAV.map((group) => (
           <div className="nav-group" key={group.label}>
             <span className="nav-label">{group.label}</span>
-            {group.items.map(({ id, label, icon: Icon, countKey }) => (
-              <button
-                key={id}
-                type="button"
-                className={`nav-item ${active === id ? 'active' : ''}`}
-                aria-current={active === id ? 'page' : undefined}
-                title={collapsed ? label : undefined}
-                onClick={() => onNavigate(id)}
-              >
-                <Icon size={ICON.md} />
-                <span className="nav-text">{label}</span>
-                {countKey && !loading && <span className="nav-count">{counts[countKey].length}</span>}
-              </button>
-            ))}
+            {group.items.map(({ id, label, icon: Icon, badgeKpi }) => {
+              const attention = badgeKpi ? Number(kpis[badgeKpi] ?? 0) : 0;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className={`nav-item ${active === id ? 'active' : ''}`}
+                  aria-current={active === id ? 'page' : undefined}
+                  title={collapsed ? label : undefined}
+                  onClick={() => onNavigate(id)}
+                >
+                  <Icon size={ICON.md} />
+                  <span className="nav-text">{label}</span>
+                  {attention > 0 && (
+                    <span className="nav-alert" title={`${attention} item(s) need attention`}>{attention}</span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         ))}
       </nav>

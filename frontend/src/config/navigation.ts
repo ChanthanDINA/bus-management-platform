@@ -1,35 +1,22 @@
-import { CalendarDays, LayoutDashboard, MapPin, Route, Ticket, Truck, Users, type LucideIcon } from 'lucide-react';
-import type { EntityKey, ViewId } from '../lib/types';
+import { LayoutDashboard, type LucideIcon } from 'lucide-react';
+import type { ViewId } from '../lib/types';
+import { MODULES, MODULE_BY_ID, isModuleId } from './modules';
 
-export interface NavItem { id: ViewId; label: string; icon: LucideIcon; countKey?: EntityKey }
+export interface NavItem { id: ViewId; label: string; icon: LucideIcon; number?: number; badgeKpi?: string }
 export interface NavGroup { label: string; items: NavItem[] }
 
+const GROUP_ORDER = ['Operations', 'Network', 'Fleet & staff', 'Finance', 'Administration'];
+
 export const NAV: NavGroup[] = [
-  {
-    label: 'Operations',
-    items: [
-      { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-      { id: 'trips', label: 'Trips', icon: CalendarDays, countKey: 'trips' },
-      { id: 'bookings', label: 'Bookings', icon: Ticket },
-    ],
-  },
-  {
-    label: 'Assets',
-    items: [
-      { id: 'buses', label: 'Fleet', icon: Truck, countKey: 'buses' },
-      { id: 'drivers', label: 'Drivers', icon: Users, countKey: 'drivers' },
-    ],
-  },
-  {
-    label: 'Network',
-    items: [
-      { id: 'routes', label: 'Routes', icon: Route, countKey: 'routes' },
-      { id: 'stations', label: 'Stations', icon: MapPin, countKey: 'stations' },
-    ],
-  },
+  { label: 'Dashboard', items: [{ id: 'overview', label: 'Overview', icon: LayoutDashboard }] },
+  ...GROUP_ORDER.map((group) => ({
+    label: group,
+    items: MODULES.filter((m) => m.group === group).map((m) => ({
+      id: m.id, label: m.short, icon: m.icon, number: m.number, badgeKpi: m.badgeKpi,
+    })),
+  })),
 ];
 
-export const ALL_VIEWS = NAV.flatMap((g) => g.items);
-export const findView = (id: ViewId) => ALL_VIEWS.find((v) => v.id === id) ?? ALL_VIEWS[0]!;
-export const groupOf = (id: ViewId) => NAV.find((g) => g.items.some((i) => i.id === id))?.label ?? '';
-export const isView = (value: string): value is ViewId => ALL_VIEWS.some((v) => v.id === value);
+export const isView = (value: string): value is ViewId => value === 'overview' || isModuleId(value);
+export const viewLabel = (id: ViewId) => (id === 'overview' ? 'Overview' : MODULE_BY_ID[id].label);
+export const viewGroup = (id: ViewId) => (id === 'overview' ? 'Dashboard' : MODULE_BY_ID[id].group);

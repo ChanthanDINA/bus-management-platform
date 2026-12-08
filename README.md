@@ -90,6 +90,69 @@ Created automatically by the `admin-init` service (see above), using `ADMIN_USER
 `ADMIN_EMAIL`, `ADMIN_FULL_NAME` and `ADMIN_PASSWORD` (12+ characters) from `.env`.
 To re-provision manually: `docker compose run --rm admin-init`.
 
+## Operational modules
+
+The console is organised into 10 modules. Each has headline metrics and one tab per
+sub-feature; every tab supports search, sorting, CSV export and a record detail panel.
+Links are shareable, e.g. `http://localhost:8088/#/fleet/documents`.
+
+| # | Module | Tabs |
+|---|---|---|
+| 1 | Fleet Management | Buses · Types & capacity · Fuel consumption · Insurance & registration · Vehicle assignment |
+| 2 | Driver & Staff Management | Driver profiles · Driving licences · Driver assignment · Attendance · Performance |
+| 3 | Route Management | Routes · Bus stops · Stations · Ticket pricing |
+| 4 | Trip & Scheduling Management | Departure schedule · All trips · Delays & cancellations |
+| 5 | Passenger & Booking Management | Bookings · Passengers · Seat availability · Cancellations · Passenger manifest |
+| 6 | Maintenance Management | Work orders · Preventive schedule · Repair history · Spare parts · Maintenance costs · Inspections |
+| 7 | Fuel & Expense Management | Fuel transactions · Fuel consumption · Driver expenses · Toll fees · Operational costs |
+| 8 | GPS & Real-Time Tracking | Live positions · Trip progress & ETA · Geofencing · GPS history |
+| 9 | Finance & Revenue Management | Ticket revenue · Payments · Refunds · Driver & staff costs · Profitability by route |
+| 10 | Administration & Security | Users · Roles & permissions · Audit logs · Configuration · System monitoring |
+
+API: `GET /api/v1/modules/kpis`, `GET /api/v1/modules/datasets` and
+`GET /api/v1/modules/data/{dataset}` (read-only). Queries live in `backend/app/modules_sql.py`.
+Finance datasets require the ADMIN or MANAGER role; administration datasets require ADMIN.
+Thresholds such as document and licence warning days, speed limit and service interval are read
+from the Configuration tab (`iam.system_settings`).
+
+Schema additions for the modules (documents, attendance, incidents, spare parts, inspections,
+geofences, settings) are in `database/sql/003_module_extensions.sql`. That file runs automatically
+on a fresh database and is applied to an existing one by the demo loader below.
+
+### Demo data (optional, development only)
+
+```powershell
+.\scripts\load-demo-data.ps1
+```
+
+Loads fictional data relative to the current time: about 94 trips (completed, in progress and
+upcoming), 2,100 bookings with payments and refunds, fuel, expenses, maintenance, attendance,
+GPS tracks and audit events. It loads once; to regenerate, run `.\scripts\start-core.ps1 -Reset`
+and load again. The demo staff accounts it creates have random passwords and cannot sign in.
+
+## Passenger booking site
+
+End users book tickets at **http://localhost:8088/book/** (development: `http://localhost:5173/book.html`).
+It is a second app in the same frontend project, with its own sign-in kept separate from the staff console.
+
+| Feature | Where |
+|---|---|
+| Passenger profiles | Create account (name, mobile, optional email) and the Profile page; profile pre-fills the lead traveller |
+| Ticket booking | Search by route, date and passengers, compare departures, hold seats, pay |
+| Seat selection | Bus seat plan drawn from the coach's seats: 2+2 standard, 2+1 VIP and sleeper, back bench |
+| Booking cancellation | Shows the refund before confirming; rules come from `booking.cancellation_cutoff_h` and `booking.refund_percent` |
+| Passenger manifests | Each booking lists every traveller with seat and e-ticket; the console's manifest tab shows traveller names |
+
+How a booking works: seats are held for `booking.hold_minutes` (10) using `booking.hold_seat`, so two
+people cannot take the same seat. Unpaid holds expire and release the seats. Payment is a **demo step**:
+it records the payment and issues tickets but collects no card or bank details and takes no money.
+Replace `POST /api/v1/portal/bookings/{id}/pay` with a real payment provider before going live.
+
+API: `/api/v1/portal/*` (public search and seat maps; registration; signed-in profile and bookings).
+Passengers only ever see their own bookings. Staff data (`/modules`, `/trips`, `/fleet`, `/network`,
+`/bookings`) now requires a staff role, and passenger accounts are signed out of the console.
+Schema: `database/sql/004_passenger_portal.sql` (traveller name and phone per seat).
+
 ## 3. Start the Data Engineering stack
 
 ```powershell

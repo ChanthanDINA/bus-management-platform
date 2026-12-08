@@ -34,3 +34,13 @@ def require_roles(*allowed_roles: str):
             raise HTTPException(status_code=403, detail="Insufficient permissions")
         return user
     return checker
+
+
+STAFF_ROLES = ("ADMIN", "OPERATOR", "MANAGER", "MAINTENANCE", "DRIVER")
+
+
+def require_staff(user: User = Depends(get_current_user)) -> User:
+    """Operations data is for staff only; passenger accounts use /portal endpoints."""
+    if not {ur.role.role_code for ur in user.roles} & set(STAFF_ROLES):
+        raise HTTPException(status_code=403, detail="This area is for operations staff")
+    return user

@@ -46,11 +46,24 @@ export const fmt = {
 
 /** Collapse a status string into one of the badge tones. */
 export type Tone = 'success' | 'info' | 'warning' | 'danger' | 'neutral';
+const TONES: Record<Tone, string[]> = {
+  success: ['ACTIVE', 'AVAILABLE', 'COMPLETED', 'CONFIRMED', 'ARRIVED', 'PAID', 'SUCCESS', 'VALID', 'PASS', 'PRESENT',
+            'OK', 'MOVING', 'HEALTHY', 'USED', 'PRIMARY'],
+  info: ['SCHEDULED', 'BOARDING', 'IN_SERVICE', 'DEPARTED', 'IN_PROGRESS', 'HELD', 'ASSIGNED', 'OPEN', 'ISSUED',
+         'PREVENTIVE', 'INSPECTION', 'DAILY', 'PERIODIC', 'REGULATORY', 'SECONDARY', 'RELIEF',
+         'WEB', 'MOBILE', 'COUNTER', 'AGENT', 'CALL_CENTER', 'KHQR', 'CARD', 'CASH', 'BANK_TRANSFER',
+         'INSURANCE', 'REGISTRATION', 'ROAD_PERMIT', 'INSPECTION_CERTIFICATE'],
+  warning: ['PENDING', 'DELAYED', 'DELAY', 'UNDER_MAINTENANCE', 'ON_LEAVE', 'SUSPENDED', 'EXPIRING', 'CONDITIONAL',
+            'LATE', 'LOW', 'IDLE', 'WARNING', 'DUE_SOON', 'CORRECTIVE', 'PARTIALLY_REFUNDED', 'OVER_LIMIT'],
+  danger: ['CANCELLED', 'CANCELLATION', 'RETIRED', 'TERMINATED', 'EXPIRED', 'FAILED', 'FAIL', 'ABSENT', 'OUT',
+           'BREAKDOWN', 'ACCIDENT', 'EMERGENCY', 'OVERDUE', 'CRITICAL', 'LOCKED'],
+  neutral: ['INACTIVE', 'LEAVE', 'OFFLINE', 'REFUNDED', 'UNKNOWN', 'OTHER'],
+};
+const TONE_BY_STATUS = new Map<string, Tone>(
+  (Object.entries(TONES) as [Tone, string[]][]).flatMap(([tone, list]) => list.map((s) => [s, tone] as const)),
+);
+
+/** Collapse a status string into one of the badge tones. */
 export function statusTone(status: string | null | undefined): Tone {
-  const s = (status ?? '').toUpperCase();
-  if (['ACTIVE', 'AVAILABLE', 'COMPLETED', 'CONFIRMED', 'ARRIVED', 'PAID'].includes(s)) return 'success';
-  if (['SCHEDULED', 'BOARDING', 'IN_SERVICE', 'DEPARTED', 'IN_PROGRESS', 'HELD'].includes(s)) return 'info';
-  if (['PENDING', 'DELAYED', 'UNDER_MAINTENANCE', 'ON_LEAVE', 'SUSPENDED'].includes(s)) return 'warning';
-  if (['CANCELLED', 'RETIRED', 'INACTIVE', 'TERMINATED', 'EXPIRED', 'FAILED'].includes(s)) return 'danger';
-  return 'neutral';
+  return TONE_BY_STATUS.get((status ?? '').toUpperCase()) ?? 'neutral';
 }

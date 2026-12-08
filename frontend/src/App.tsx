@@ -4,13 +4,14 @@ import { Sidebar } from './components/Sidebar';
 import { ToastProvider, useToast } from './components/Toast';
 import { Topbar } from './components/Topbar';
 import { ENTITIES } from './config/entities';
-import { findView, groupOf, isView } from './config/navigation';
+import { MODULE_BY_ID } from './config/modules';
+import { isView, viewGroup, viewLabel } from './config/navigation';
 import { UNAUTHORIZED_EVENT, checkReady, request, session } from './lib/api';
 import type { CurrentUser, ViewId } from './lib/types';
+import { invalidateDatasets, useKpis } from './lib/useModules';
 import { useHealth, useOpsData } from './lib/useOpsData';
-import { Bookings } from './pages/Bookings';
-import { Directory } from './pages/Directory';
 import { Login } from './pages/Login';
+import { ModulePage } from './pages/ModulePage';
 import { Overview } from './pages/Overview';
 
 export default function App() {
@@ -45,35 +46,45 @@ function Root() {
   return authed ? <Console onSignOut={signOut} /> : <Login onSuccess={() => setAuthed(true)} />;
 }
 
-const viewFromHash = (): ViewId => {
-  const id = window.location.hash.replace(/^#\/?/, '');
-  return isView(id) ? id : 'overview';
-};
+/** Routes look like #/fleet or #/fleet/documents (module + tab). */
+function routeFromHash(): { view: ViewId; tab: string } {
+  const [id = '', tab = ''] = window.location.hash.replace(/^#\/?/, '').split('/');
+  return isView(id) ? { view: id, tab } : { view: 'overview', tab: '' };
+}
 
 const COLLAPSE_KEY = 'bmp_sidebar_collapsed';
+const STAFF_ROLES = ['ADMIN', 'OPERATOR', 'MANAGER', 'MAINTENANCE', 'DRIVER'];
 
 function Console({ onSignOut }: { onSignOut: () => void }) {
-  const [view, setView] = useState<ViewId>(viewFromHash);
+  const [route, setRoute] = useState(routeFromHash);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSE_KEY) === '1');
   const [user, setUser] = useState<CurrentUser | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
   const { data, lookups, loading, refreshing, updatedAt, load } = useOpsData();
+  const { kpis, loading: kpisLoading } = useKpis(refreshKey);
   const healthy = useHealth(checkReady);
   const notify = useToast();
+  const { view } = route;
+  const module = view === 'overview' ? null : MODULE_BY_ID[view];
+  const tab = module ? (module.tabs.some((t) => t.id === route.tab) ? route.tab : module.tabs[0]!.id) : '';
 
-  // Deep-linkable views (#/trips) with working browser back/forward.
+  // Deep links (#/fleet/documents) with working browser back/forward.
   useEffect(() => {
-    const sync = () => setView(viewFromHash());
+    const sync = () => setRoute(routeFromHash());
     window.addEventListener('hashchange', sync);
     return () => window.removeEventListener('hashchange', sync);
   }, []);
 
-  const navigate = useCallback((id: ViewId) => {
-    if (window.location.hash !== `#/${id}`) window.location.hash = `/${id}`;
-    setView(id);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  const go = useCallback((id: ViewId, tabId = '') => {
+    const hash = `#/${id}${tabId ? `/${tabId}` : ''}`;
+    if (window.location.hash !== hash) window.location.hash = hash.slice(1);
+    setRoute({ view: id, tab: tabId });
   }, []);
+  const navigate = useCallback((id: ViewId) => { go(id); window.scrollTo({ top: 0, behavior: 'smooth' }); }, [go]);
 
   const refresh = useCallback(async (announce: boolean) => {
+    invalidateDatasets();
+    setRefreshKey((k) => k + 1);
     const { failed, unauthorized } = await load();
     if (unauthorized) return;
     if (failed.length) {
@@ -83,17 +94,24 @@ function Console({ onSignOut }: { onSignOut: () => void }) {
     }
   }, [load, notify]);
 
-  useEffect(() => { void refresh(false); }, [refresh]);
-  useEffect(() => { request<CurrentUser>('/auth/me').then(setUser).catch(() => setUser(null)); }, []);
-
-  useEffect(() => { document.title = `${findView(view).label} · BMP Operations Console`; }, [view]);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    request<CurrentUser>('/auth/me').then((me) => {
+      // Passenger accounts belong on the booking site, not the operations console.
+      if (!me.roles.some((r) => STAFF_ROLES.includes(r))) {
+        notify('info', 'This is a passenger account', 'Use the booking site at /book/ to manage your trips.');
+        onSignOut();
+        return;
+      }
+      setUser(me);
+    }).catch(() => setUser(null));
+  }, [notify, onSignOut]);
+  useEffect(() => { document.title = `${viewLabel(view)} · BMP Operations Console`; }, [view]);
 
   const toggleCollapse = () => setCollapsed((c) => {
     localStorage.setItem(COLLAPSE_KEY, c ? '0' : '1');
     return !c;
   });
-
-  const current = findView(view);
 
   return (
     <div className={`shell ${collapsed ? 'is-collapsed' : ''}`}>
@@ -101,8 +119,7 @@ function Console({ onSignOut }: { onSignOut: () => void }) {
       <Sidebar
         active={view}
         onNavigate={navigate}
-        counts={data}
-        loading={loading}
+        kpis={kpis}
         user={user}
         collapsed={collapsed}
         onToggleCollapse={toggleCollapse}
@@ -110,8 +127,9 @@ function Console({ onSignOut }: { onSignOut: () => void }) {
       />
       <div className="main-col">
         <Topbar
-          section={groupOf(view)}
-          title={current.label}
+          section={module ? `Module ${module.number} · ${viewGroup(view)}` : viewGroup(view)}
+          title={viewLabel(view)}
+          subtitle={module?.description}
           healthy={healthy}
           updatedAt={updatedAt}
           refreshing={refreshing}
@@ -119,18 +137,23 @@ function Console({ onSignOut }: { onSignOut: () => void }) {
         />
         <main id="main" className="content">
           <div key={view} className="page">
-            {view === 'overview' && <Overview data={data} lookups={lookups} loading={loading} user={user} onNavigate={navigate} />}
-            {view === 'bookings' && <Bookings data={data} lookups={lookups} />}
-            {view === 'trips' && <Directory config={ENTITIES.trips} rows={data.trips} lookups={lookups} loading={loading} />}
-            {view === 'buses' && <Directory config={ENTITIES.buses} rows={data.buses} lookups={lookups} loading={loading} />}
-            {view === 'drivers' && <Directory config={ENTITIES.drivers} rows={data.drivers} lookups={lookups} loading={loading} />}
-            {view === 'stations' && <Directory config={ENTITIES.stations} rows={data.stations} lookups={lookups} loading={loading} />}
-            {view === 'routes' && <Directory config={ENTITIES.routes} rows={data.routes} lookups={lookups} loading={loading} />}
+            {module ? (
+              <ModulePage
+                module={module}
+                tabId={tab}
+                onTabChange={(t) => go(module.id, t)}
+                kpis={kpis}
+                kpisLoading={kpisLoading}
+                refreshKey={refreshKey}
+              />
+            ) : (
+              <Overview data={data} lookups={lookups} loading={loading} user={user} kpis={kpis} onNavigate={navigate} />
+            )}
           </div>
         </main>
         <footer className="app-footer">
-          <span>Bus Management Platform · v1.1</span>
-          <span>Data served by the BMP API</span>
+          <span>Bus Management Platform · v1.2</span>
+          <span>10 operational modules · Data served by the BMP API</span>
         </footer>
       </div>
     </div>

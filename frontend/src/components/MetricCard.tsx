@@ -12,9 +12,11 @@ interface Props {
   loading?: boolean;
   index?: number;
   onClick?: () => void;
+  format?: (n: number) => string;
+  decimals?: number;
 }
 
-export function MetricCard({ label, value, icon: Icon, hint, loading, index = 0, onClick }: Props) {
+export function MetricCard({ label, value, icon: Icon, hint, loading, index = 0, onClick, format, decimals }: Props) {
   return (
     <button
       type="button"
@@ -27,7 +29,7 @@ export function MetricCard({ label, value, icon: Icon, hint, loading, index = 0,
         <span className="metric-label">{label}</span>
         <span className="icon-tile"><Icon size={ICON.md} /></span>
       </div>
-      <strong className="metric-value">{loading ? <Skeleton width={64} height={26} /> : <CountUp value={value} />}</strong>
+      <strong className="metric-value">{loading ? <Skeleton width={64} height={26} /> : <CountUp value={value} format={format} decimals={decimals} />}</strong>
       <span className="metric-hint">{loading ? <Skeleton width={120} height={10} /> : hint}</span>
     </button>
   );

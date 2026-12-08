@@ -87,7 +87,7 @@ export interface OpsData {
 }
 
 export type EntityKey = keyof OpsData;
-export type ViewId = 'overview' | EntityKey | 'bookings';
+export type ViewId = 'overview' | import('../config/modules').ModuleId;
 
 /** Fast id → record lookups used to show names instead of raw UUIDs. */
 export interface Lookups {
